@@ -17,19 +17,19 @@ def parse_keys(env_name):
     return [k.strip() for k in raw.split(",") if k.strip()]
 
 
-# 100% AI Gratis (tanpa kartu kredit) + auto-rotasi banyak kunci
 PROVIDERS = [
     {
         "name": "Groq Free",
+        "type": "openai",
         "url": "https://api.groq.com/openai/v1/chat/completions",
         "keys": parse_keys("GROQ_API_KEY"),
-        "model": "llama-3.3-70b-versatile",
+        "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
     },
     {
         "name": "Gemini Free",
-        "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "type": "gemini",
         "keys": parse_keys("GEMINI_API_KEY"),
-        "model": "gemini-2.5-flash",
+        "models": ["gemini-2.5-flash", "gemini-2.0-flash"],
     },
 ]
 
@@ -69,13 +69,7 @@ def generate_drama_script(drama_title, story_flow, visual_style):
         '"scene_action": "setting and expression in English", "camera": "zoom_in|zoom_out|pan_right"}]}'
     )
 
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {
-            "role": "user",
-            "content": f"Judul Drama: {drama_title}\nGaya Gambar: {visual_style}\nAlur Cerita:\n{story_flow}",
-        },
-    ]
+    user_prompt = f"Judul Drama: {drama_title}\nGaya Gambar: {visual_style}\nAlur Cerita:\n{story_flow}"
 
     total_keys_checked = 0
     for p in PROVIDERS:
@@ -85,33 +79,62 @@ def generate_drama_script(drama_title, story_flow, visual_style):
 
         for idx, api_key in enumerate(keys, start=1):
             total_keys_checked += 1
-            try:
-                print(f"[AI] Mencoba {p['name']} (Kunci #{idx}/{len(keys)})...")
-                res = requests.post(
-                    p["url"],
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={"model": p["model"], "messages": messages, "temperature": 0.4},
-                    timeout=60,
-                )
+            for model_name in p["models"]:
+                try:
+                    print(f"[AI] Mencoba {p['name']} ({model_name}) - Kunci #{idx}/{len(keys)}...")
+                    if p["type"] == "openai":
+                        res = requests.post(
+                            p["url"],
+                            headers={
+                                "Authorization": f"Bearer {api_key}",
+                                "Content-Type": "application/json",
+                            },
+                            json={
+                                "model": model_name,
+                                "messages": [
+                                    {"role": "system", "content": system_prompt},
+                                    {"role": "user", "content": user_prompt},
+                                ],
+                                "temperature": 0.4,
+                            },
+                            timeout=60,
+                        )
+                    else:
+                        gemini_url = (
+                            f"https://generativelanguage.googleapis.com/v1beta/models/"
+                            f"{model_name}:generateContent?key={api_key}"
+                        )
+                        res = requests.post(
+                            gemini_url,
+                            headers={"Content-Type": "application/json"},
+                            json={
+                                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                                "generationConfig": {"temperature": 0.4},
+                            },
+                            timeout=60,
+                        )
 
-                if res.status_code == 200:
-                    content = res.json()["choices"][0]["message"]["content"]
-                    match = re.search(r"\{.*\}", content, re.DOTALL)
-                    if match:
-                        parsed = json.loads(match.group(0))
-                        print(f"[AI] Berhasil membuat naskah via {p['name']} (Kunci #{idx})!")
-                        return parsed
-                else:
-                    print(f"[AI] {p['name']} (Kunci #{idx}) limit/gagal (HTTP {res.status_code}), pindah kunci...")
-            except Exception as e:
-                print(f"[AI] {p['name']} (Kunci #{idx}) gangguan ({e}), pindah kunci...")
+                    if res.status_code == 200:
+                        data = res.json()
+                        if p["type"] == "openai":
+                            content = data["choices"][0]["message"]["content"]
+                        else:
+                            content = data["candidates"][0]["content"]["parts"][0]["text"]
+
+                        match = re.search(r"\{.*\}", content, re.DOTALL)
+                        if match:
+                            parsed = json.loads(match.group(0))
+                            print(f"[AI] Berhasil membuat naskah via {p['name']} ({model_name})!")
+                            return parsed
+                    else:
+                        print(f"[AI] Gagal (HTTP {res.status_code}): {res.text[:180]}")
+                except Exception as e:
+                    print(f"[AI] Gangguan pada {p['name']} ({model_name}): {e}")
 
     if total_keys_checked == 0:
-        raise RuntimeError("Belum ada GROQ_API_KEY atau GEMINI_API_KEY yang dipasang di GitHub Secrets.")
-    raise RuntimeError(f"Semua {total_keys_checked} API key sedang limit. Coba jalankan ulang sebentar lagi.")
+        raise RuntimeError("Belum ada GROQ_API_KEY atau GEMINI_API_KEY di GitHub Secrets.")
+    raise RuntimeError(f"Semua {total_keys_checked} API key gagal merespons. Cek detail log di atas.")
 
 
 async def synthesize_voice(text, gender, emotion, output_audio):
