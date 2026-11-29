@@ -1,0 +1,54 @@
+name: Personal Drama Studio
+
+on:
+  workflow_dispatch:
+    inputs:
+      drama_title:
+        description: 'Judul Drama (samakan untuk karakter konsisten, ganti untuk karakter baru)'
+        required: true
+        default: 'Janji di Bawah Hujan'
+      story_flow:
+        description: 'Alur cerita / prompt drama'
+        required: true
+      visual_style:
+        description: 'Gaya gambar animasi'
+        required: true
+        default: '2D modern anime drama illustration, expressive face, cinematic lighting'
+      aspect_ratio:
+        description: 'Ukuran Video'
+        required: true
+        type: choice
+        options:
+          - '16:9'
+          - '9:16'
+        default: '16:9'
+
+jobs:
+  produce-drama:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - name: Siapkan Alat Render
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          pip install -q requests edge-tts pillow numpy moviepy==1.0.3
+      - name: Buat Video Drama
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DRAMA_TITLE: ${{ github.event.inputs.drama_title }}
+          STORY_FLOW: ${{ github.event.inputs.story_flow }}
+          VISUAL_STYLE: ${{ github.event.inputs.visual_style }}
+          ASPECT_RATIO: ${{ github.event.inputs.aspect_ratio }}
+        run: python drama_studio.py
+      - name: Simpan Hasil Video
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-drama-hasil
+          path: drama_output.mp4
+          retention-days: 14
