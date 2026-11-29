@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Studio Drama Pribadi</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f1117; color: #e2e8f0; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+    .card { background: #1a1d27; padding: 1.4rem; border-radius: 12px; border: 1px solid #2d3343; margin-bottom: 1rem; }
+    label { display: block; font-weight: 600; margin-bottom: 0.35rem; font-size: 0.9rem; color: #94a3b8; }
+    small { display: block; color: #64748b; margin-top: -0.7rem; margin-bottom: 0.9rem; font-size: 0.8rem; }
+    input, textarea, select { width: 100%; padding: 0.75rem; border-radius: 8px; border: 1px solid #334155; background: #0f1117; color: #fff; margin-bottom: 1rem; box-sizing: border-box; font-size: 0.95rem; }
+    button { width: 100%; padding: 0.9rem; border: none; border-radius: 8px; background: #6366f1; color: white; font-weight: bold; font-size: 1rem; cursor: pointer; }
+    button:hover { background: #4f46e5; }
+    .status { margin-top: 1rem; padding: 0.9rem; border-radius: 8px; background: #1e293b; font-size: 0.9rem; display: none; line-height: 1.5; }
+    a { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <h2>🎬 Studio Animasi Drama Pribadi</h2>
+
+  <div class="card">
+    <label>Nama Repo GitHub (contoh: budi/studio-drama)</label>
+    <input id="repo" placeholder="username/studio-drama" />
+    <label>GitHub Personal Access Token</label>
+    <input id="token" type="password" placeholder="github_pat_..." />
+    <small>Otomatis tersimpan di browser perangkatmu saja.</small>
+  </div>
+
+  <div class="card">
+    <label>Judul Drama</label>
+    <input id="title" placeholder="Contoh: Janji di Bawah Hujan" />
+    <small>Judul SAMA = karakter tetap konsisten. Judul BEDA = karakter baru.</small>
+
+    <label>Alur Cerita / Prompt Drama</label>
+    <textarea id="story" rows="5" placeholder="Adegan 1: Rani menunggu di halte bus sambil memeluk buku catatan dengan wajah sedih. Adegan 2: Bima datang berlari membawa payung dan meminta maaf..."></textarea>
+
+    <label>Gaya Gambar Animasi</label>
+    <input id="style" value="2D modern anime drama illustration, expressive face, cinematic lighting" />
+
+    <label>Ukuran Video</label>
+    <select id="ratio">
+      <option value="16:9">16:9 (YouTube / Layar Lebar)</option>
+      <option value="9:16">9:16 (TikTok / Reels / Shorts)</option>
+    </select>
+
+    <button onclick="mulaiRender()">🚀 Buat Video Drama Sekarang</button>
+    <div id="status" class="status"></div>
+  </div>
+
+  <script>
+    document.getElementById('repo').value = localStorage.getItem('gh_repo') || '';
+    document.getElementById('token').value = localStorage.getItem('gh_token') || '';
+
+    async function mulaiRender() {
+      const repo = document.getElementById('repo').value.trim();
+      const token = document.getElementById('token').value.trim();
+      const title = document.getElementById('title').value.trim();
+      const story = document.getElementById('story').value.trim();
+      const style = document.getElementById('style').value.trim();
+      const ratio = document.getElementById('ratio').value;
+      const statusBox = document.getElementById('status');
+
+      if (!repo || !token || !title || !story) {
+        alert('Isi dulu Nama Repo, Token GitHub, Judul Drama, dan Alur Ceritanya ya.');
+        return;
+      }
+
+      localStorage.setItem('gh_repo', repo);
+      localStorage.setItem('gh_token', token);
+
+      statusBox.style.display = 'block';
+      statusBox.innerHTML = '⏳ Mengirim perintah ke GitHub...';
+
+      const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/create-drama.yml/dispatches`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          ref: 'main',
+          inputs: { drama_title: title, story_flow: story, visual_style: style, aspect_ratio: ratio }
+        })
+      });
+
+      if (res.status === 204) {
+        statusBox.innerHTML = `✅ <b>Berhasil!</b> Video drama sedang dibuat otomatis di server GitHub (sekitar 1–2 menit).<br><br>👉 <a href="https://github.com/${repo}/actions" target="_blank">Klik di sini untuk pantau progres & unduh videonya</a>`;
+      } else {
+        const err = await res.text();
+        statusBox.innerHTML = `❌ Gagal memulai (${res.status}): ${err}`;
+      }
+    }
+  </script>
+</body>
+</html>
