@@ -5,12 +5,21 @@ import os
 import re
 import subprocess
 import textwrap
+import time
 import urllib.parse
 import numpy as np
 import requests
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import AudioFileClip, VideoClip, concatenate_videoclips
+
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+}
 
 
 def parse_keys(env_name):
@@ -19,7 +28,6 @@ def parse_keys(env_name):
 
 
 def get_gemini_models(api_key):
-    """Mengambil daftar model Gemini terbaru yang aktif di akun (prioritas gemini-3.8-flash)."""
     models = ["gemini-3.8-flash"]
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
@@ -49,7 +57,6 @@ def get_gemini_models(api_key):
 
 
 def get_groq_models(api_key):
-    """Mengambil daftar model teks aktif yang tersedia di akun Groq."""
     models = []
     try:
         res = requests.get(
@@ -64,7 +71,6 @@ def get_groq_models(api_key):
                 if any(bad in lower for bad in ["whisper", "tts", "guard", "safeguard", "orpheus", "playai"]):
                     continue
                 models.append(mid)
-            # Prioritaskan model besar terlebih dahulu
             models.sort(key=lambda x: (0 if any(k in x.lower() for k in ["70b", "120b", "32b", "20b"]) else 1, x))
     except Exception:
         pass
@@ -95,10 +101,10 @@ def generate_drama_script(drama_title, story_flow, visual_style):
     system_prompt = (
         "Kamu adalah sutradara animasi drama 2D. Ubah alur cerita menjadi JSON murni tanpa teks lain.\n"
         "Aturan WAJIB:\n"
-        "1. Buat bagian `characters` berisi deskripsi fisik & pakaian tetap tiap tokoh dalam bahasa Inggris "
-        "(contoh: '18yo Indonesian girl, short black bob hair, yellow sweater').\n"
+        "1. Buat bagian `characters` berisi deskripsi fisik & pakaian tetap tiap tokoh dalam bahasa Inggris singkat "
+        "(contoh: '18yo Indonesian boy, messy black hair, dark blue jacket').\n"
         "2. Di setiap adegan dalam `scenes`, isi `active_characters` dengan nama tokoh yang muncul di layar, "
-        "dan tulis `scene_action` dalam bahasa Inggris (ekspresi wajah, pose, lokasi).\n"
+        "dan tulis `scene_action` dalam bahasa Inggris singkat (ekspresi wajah, pose, lokasi).\n"
         "3. `dialogue` dalam bahasa Indonesia yang natural dan menyentuh.\n"
         "4. Format JSON wajib persis seperti ini:\n"
         '{"characters": {"Rani": "deskripsi fisik tetap"}, '
@@ -113,7 +119,6 @@ def generate_drama_script(drama_title, story_flow, visual_style):
     groq_keys = parse_keys("GROQ_API_KEY")
     total_keys_checked = 0
 
-    # 1. Coba semua kunci Gemini dengan auto-deteksi model aktif
     for idx, api_key in enumerate(gemini_keys, start=1):
         total_keys_checked += 1
         for model_name in get_gemini_models(api_key):
@@ -142,11 +147,10 @@ def generate_drama_script(drama_title, story_flow, visual_style):
                             print(f"[AI] Berhasil membuat naskah via Gemini ({model_name})!")
                             return parsed
                 else:
-                    print(f"[AI] Gemini ({model_name}) gagal (HTTP {res.status_code}): {res.text[:160]}")
+                    print(f"[AI] Gemini ({model_name}) gagal (HTTP {res.status_code}): {res.text[:140]}")
             except Exception as e:
                 print(f"[AI] Gangguan pada Gemini ({model_name}): {e}")
 
-    # 2. Cadangan otomatis: coba semua kunci Groq dengan auto-deteksi model aktif
     for idx, api_key in enumerate(groq_keys, start=1):
         total_keys_checked += 1
         for model_name in get_groq_models(api_key):
@@ -177,13 +181,13 @@ def generate_drama_script(drama_title, story_flow, visual_style):
                             print(f"[AI] Berhasil membuat naskah via Groq ({model_name})!")
                             return parsed
                 else:
-                    print(f"[AI] Groq ({model_name}) gagal (HTTP {res.status_code}): {res.text[:160]}")
+                    print(f"[AI] Groq ({model_name}) gagal (HTTP {res.status_code}): {res.text[:140]}")
             except Exception as e:
                 print(f"[AI] Gangguan pada Groq ({model_name}): {e}")
 
     if total_keys_checked == 0:
         raise RuntimeError("Belum ada GEMINI_API_KEY atau GROQ_API_KEY di GitHub Secrets.")
-    raise RuntimeError(f"Semua {total_keys_checked} API key gagal merespons. Cek detail log di atas.")
+    raise RuntimeError(f"Semua {total_keys_checked} API key gagal merespons.")
 
 
 async def synthesize_voice(text, gender, emotion, output_audio):
@@ -200,7 +204,6 @@ async def synthesize_voice(text, gender, emotion, output_audio):
         except Exception:
             await asyncio.sleep(1)
 
-    # Fallback audio hening 2.5 detik jika server TTS sedang sibuk
     subprocess.run(
         [
             "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
@@ -211,18 +214,87 @@ async def synthesize_voice(text, gender, emotion, output_audio):
     )
 
 
-def fetch_scene_image(prompt, width, height, seed, output_img):
-    encoded = urllib.parse.quote(prompt)
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&seed={seed}&nologo=true"
+def generate_via_aihorde(prompt, width, height, seed, output_img):
+    """Cadangan generator gambar gratis komunitas (AI Horde) tanpa perlu API key."""
+    horde_w = 768 if width > height else 512
+    horde_h = 512 if width > height else 768
+    headers = {
+        "apikey": "0000000000",
+        "Content-Type": "application/json",
+        "Client-Agent": "PersonalDramaStudio:1.0:github",
+    }
+    payload = {
+        "prompt": prompt[:320],
+        "params": {
+            "width": horde_w,
+            "height": horde_h,
+            "steps": 20,
+            "seed": str(seed),
+            "n": 1,
+        },
+        "nsfw": False,
+        "r2": True,
+    }
     try:
-        r = requests.get(url, timeout=45)
-        if r.status_code == 200 and len(r.content) > 5000:
-            with open(output_img, "wb") as f:
-                f.write(r.content)
-            return
-    except Exception:
-        pass
+        print("[Visual] Menggambar lewat server cadangan AI Horde...")
+        req = requests.post("https://aihorde.net/api/v2/generate/async", headers=headers, json=payload, timeout=20)
+        if req.status_code != 202:
+            return False
+        job_id = req.json().get("id")
+        if not job_id:
+            return False
 
+        for _ in range(24):  # Maksimal tunggu ~72 detik
+            time.sleep(3)
+            chk = requests.get(f"https://aihorde.net/api/v2/generate/check/{job_id}", headers=headers, timeout=15)
+            if chk.status_code == 200 and chk.json().get("done"):
+                st = requests.get(f"https://aihorde.net/api/v2/generate/status/{job_id}", headers=headers, timeout=15)
+                gens = st.json().get("generations", [])
+                if gens and gens[0].get("img"):
+                    img_url = gens[0]["img"]
+                    img_res = requests.get(img_url, timeout=30)
+                    if img_res.status_code == 200 and len(img_res.content) > 5000:
+                        with open(output_img, "wb") as f:
+                            f.write(img_res.content)
+                        print("[Visual] Berhasil mengunduh gambar dari AI Horde!")
+                        return True
+                break
+    except Exception as e:
+        print(f"[Visual] AI Horde gangguan: {e}")
+    return False
+
+
+def fetch_scene_image(prompt, width, height, seed, output_img):
+    # Batasi panjang prompt agar URL tidak ditolak server
+    short_prompt = prompt[:280]
+    encoded = urllib.parse.quote(short_prompt, safe="")
+
+    # 1. Coba Pollinations (Flux & Turbo) dengan header browser lengkap
+    pollinations_urls = [
+        f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&seed={seed}&model=flux&nologo=true",
+        f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&seed={seed}&model=turbo&nologo=true",
+    ]
+
+    for idx, url in enumerate(pollinations_urls, start=1):
+        try:
+            print(f"[Visual] Mengunduh ilustrasi adegan (Pollinations jalur #{idx})...")
+            r = requests.get(url, headers=BROWSER_HEADERS, timeout=90)
+            content_type = r.headers.get("Content-Type", "")
+            if r.status_code == 200 and "image" in content_type and len(r.content) > 8000:
+                with open(output_img, "wb") as f:
+                    f.write(r.content)
+                print(f"[Visual] Gambar berhasil diunduh ({len(r.content) // 1024} KB)!")
+                return
+            print(f"[Visual] Jalur #{idx} tidak mengembalikan gambar valid (HTTP {r.status_code}, tipe={content_type}).")
+        except Exception as e:
+            print(f"[Visual] Jalur #{idx} timeout/error: {e}")
+
+    # 2. Cadangan otomatis ke AI Horde
+    if generate_via_aihorde(short_prompt, width, height, seed, output_img):
+        return
+
+    # 3. Fallback terakhir (latar sinematik gelap)
+    print("[Visual] Semua server gambar sedang sibuk, memakai latar sinematik cadangan.")
     img = Image.new("RGB", (width, height), (24, 28, 42))
     draw = ImageDraw.Draw(img)
     for y in range(height):
@@ -238,26 +310,28 @@ def draw_subtitle(pil_img, speaker, dialogue):
     draw = ImageDraw.Draw(overlay)
 
     try:
-        font_size = max(24, int(h * 0.036))
+        # Ukuran font proporsional agar tidak kepotong di tepi kanan
+        font_size = max(20, int(h * 0.029))
         font_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", font_size)
         font_name = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", int(font_size * 0.85))
     except Exception:
         font_sub = ImageFont.load_default()
         font_name = font_sub
 
-    wrapped = textwrap.fill(str(dialogue), width=38 if w > h else 26)
+    wrap_width = 44 if w > h else 22
+    wrapped = textwrap.fill(str(dialogue), width=wrap_width)
     lines = wrapped.split("\n")
-    line_h = int(h * 0.048)
-    box_h = (len(lines) + 1) * line_h + 30
-    box_y0 = h - box_h - int(h * 0.06)
-    box_y1 = h - int(h * 0.04)
+    line_h = int(font_size * 1.32)
+    box_h = (len(lines) + 1) * line_h + 28
+    box_y0 = h - box_h - int(h * 0.05)
+    box_y1 = h - int(h * 0.035)
 
-    draw.rounded_rectangle([(int(w * 0.06), box_y0), (int(w * 0.94), box_y1)], radius=18, fill=(10, 12, 18, 185))
-    draw.text((int(w * 0.09), box_y0 + 12), str(speaker).upper(), font=font_name, fill=(255, 210, 90, 255))
+    draw.rounded_rectangle([(int(w * 0.05), box_y0), (int(w * 0.95), box_y1)], radius=16, fill=(10, 12, 18, 195))
+    draw.text((int(w * 0.08), box_y0 + 10), str(speaker).upper(), font=font_name, fill=(255, 210, 90, 255))
 
-    curr_y = box_y0 + 12 + line_h
+    curr_y = box_y0 + 10 + line_h
     for line in lines:
-        draw.text((int(w * 0.09), curr_y), line, font=font_sub, fill=(255, 255, 255, 255))
+        draw.text((int(w * 0.08), curr_y), line, font=font_sub, fill=(255, 255, 255, 255))
         curr_y += line_h
 
     return Image.alpha_composite(img, overlay).convert("RGB")
