@@ -1,25 +1,18 @@
 import asyncio
+import base64
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import textwrap
 import time
-import urllib.parse
 import numpy as np
 import requests
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import AudioFileClip, VideoClip, concatenate_videoclips
-
-BROWSER_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-}
 
 
 def parse_keys(env_name):
@@ -27,7 +20,7 @@ def parse_keys(env_name):
     return [k.strip() for k in raw.split(",") if k.strip()]
 
 
-def get_gemini_models(api_key):
+def get_gemini_text_models(api_key):
     models = ["gemini-3.8-flash"]
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
@@ -54,6 +47,29 @@ def get_gemini_models(api_key):
     except Exception:
         pass
     return models[:5]
+
+
+def get_gemini_image_models(api_key):
+    """Mendeteksi model pembuat gambar (Gemini Image / Imagen) yang aktif di akun Google AI Studio."""
+    img_models = []
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+        res = requests.get(url, timeout=15)
+        if res.status_code == 200:
+            for m in res.json().get("models", []):
+                name = m.get("name", "").replace("models/", "")
+                lower = name.lower()
+                if "veo" in lower:
+                    continue
+                if "image" in lower or "imagen" in lower:
+                    img_models.append(name)
+    except Exception:
+        pass
+    # Tambahkan fallback umum jika list tidak mengembalikan hasil
+    for fallback in ["gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation", "imagen-3.0-generate-002"]:
+        if fallback not in img_models:
+            img_models.append(fallback)
+    return img_models[:5]
 
 
 def get_groq_models(api_key):
@@ -121,7 +137,7 @@ def generate_drama_script(drama_title, story_flow, visual_style):
 
     for idx, api_key in enumerate(gemini_keys, start=1):
         total_keys_checked += 1
-        for model_name in get_gemini_models(api_key):
+        for model_name in get_gemini_text_models(api_key):
             try:
                 print(f"[AI] Mencoba Gemini ({model_name}) - Kunci #{idx}/{len(gemini_keys)}...")
                 gemini_url = (
@@ -214,21 +230,80 @@ async def synthesize_voice(text, gender, emotion, output_audio):
     )
 
 
-def generate_via_aihorde(prompt, width, height, seed, output_img):
-    """Cadangan generator gambar gratis komunitas (AI Horde) tanpa perlu API key."""
-    horde_w = 768 if width > height else 512
-    horde_h = 512 if width > height else 768
+def save_raw_bytes_as_jpeg(raw_bytes, output_img):
+    """Mengonversi gambar format apa pun (PNG/WebP/JPEG) ke file JPEG bersih."""
+    img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    img.save(output_img, format="JPEG", quality=92)
+
+
+def generate_via_gemini_image(prompt, aspect_ratio, output_img):
+    """Membuat ilustrasi adegan menggunakan GEMINI_API_KEY yang sudah terpasang."""
+    gemini_keys = parse_keys("GEMINI_API_KEY")
+    for idx, api_key in enumerate(gemini_keys, start=1):
+        for model_name in get_gemini_image_models(api_key):
+            try:
+                print(f"[Visual] Mencoba gambar via Gemini ({model_name}) - Kunci #{idx}...")
+                if "imagen" in model_name.lower():
+                    url = (
+                        f"https://generativelanguage.googleapis.com/v1beta/models/"
+                        f"{model_name}:predict?key={api_key}"
+                    )
+                    payload = {
+                        "instances": [{"prompt": prompt}],
+                        "parameters": {"sampleCount": 1, "aspectRatio": aspect_ratio},
+                    }
+                    res = requests.post(url, headers={"Content-Type": "application/json"}, json=payload, timeout=60)
+                    if res.status_code == 200:
+                        preds = res.json().get("predictions", [])
+                        if preds and preds[0].get("bytesBase64Encoded"):
+                            raw = base64.b64decode(preds[0]["bytesBase64Encoded"])
+                            save_raw_bytes_as_jpeg(raw, output_img)
+                            print(f"[Visual] Sukses menggambar via {model_name}!")
+                            return True
+                    else:
+                        print(f"[Visual] {model_name} gagal (HTTP {res.status_code}): {res.text[:140]}")
+                else:
+                    url = (
+                        f"https://generativelanguage.googleapis.com/v1beta/models/"
+                        f"{model_name}:generateContent?key={api_key}"
+                    )
+                    payload = {
+                        "contents": [{"parts": [{"text": f"Generate an illustration ({aspect_ratio} aspect ratio): {prompt}"}]}],
+                        "generationConfig": {"responseModalities": ["IMAGE"]},
+                    }
+                    res = requests.post(url, headers={"Content-Type": "application/json"}, json=payload, timeout=60)
+                    if res.status_code == 200:
+                        candidates = res.json().get("candidates", [])
+                        if candidates:
+                            parts = candidates[0].get("content", {}).get("parts", [])
+                            for part in parts:
+                                inline = part.get("inlineData") or part.get("inline_data")
+                                if inline and inline.get("data"):
+                                    raw = base64.b64decode(inline["data"])
+                                    save_raw_bytes_as_jpeg(raw, output_img)
+                                    print(f"[Visual] Sukses menggambar via {model_name}!")
+                                    return True
+                    else:
+                        print(f"[Visual] {model_name} gagal (HTTP {res.status_code}): {res.text[:140]}")
+            except Exception as e:
+                print(f"[Visual] Gangguan pada {model_name}: {e}")
+    return False
+
+
+def generate_via_aihorde(prompt, seed, output_img):
+    """Cadangan generator gambar gratis komunitas (AI Horde) ukuran 512x512 tanpa API key."""
     headers = {
         "apikey": "0000000000",
         "Content-Type": "application/json",
         "Client-Agent": "PersonalDramaStudio:1.0:github",
     }
     payload = {
-        "prompt": prompt[:320],
+        "prompt": f"{prompt[:320]} ### ugly, deformed, blurry, bad anatomy, text, watermark",
         "params": {
-            "width": horde_w,
-            "height": horde_h,
-            "steps": 20,
+            "width": 512,
+            "height": 512,
+            "steps": 16,
+            "cfg_scale": 7.0,
             "seed": str(seed),
             "n": 1,
         },
@@ -236,61 +311,45 @@ def generate_via_aihorde(prompt, width, height, seed, output_img):
         "r2": True,
     }
     try:
-        print("[Visual] Menggambar lewat server cadangan AI Horde...")
-        req = requests.post("https://aihorde.net/api/v2/generate/async", headers=headers, json=payload, timeout=20)
+        print("[Visual] Menggambar lewat server cadangan gratis AI Horde (512x512)...")
+        req = requests.post("https://aihorde.net/api/v2/generate/async", headers=headers, json=payload, timeout=25)
         if req.status_code != 202:
+            print(f"[Visual] AI Horde menolak antrean (HTTP {req.status_code}): {req.text[:160]}")
             return False
+
         job_id = req.json().get("id")
         if not job_id:
             return False
 
-        for _ in range(24):  # Maksimal tunggu ~72 detik
+        for step in range(30):  # Maksimal tunggu ~90 detik
             time.sleep(3)
             chk = requests.get(f"https://aihorde.net/api/v2/generate/check/{job_id}", headers=headers, timeout=15)
-            if chk.status_code == 200 and chk.json().get("done"):
-                st = requests.get(f"https://aihorde.net/api/v2/generate/status/{job_id}", headers=headers, timeout=15)
-                gens = st.json().get("generations", [])
-                if gens and gens[0].get("img"):
-                    img_url = gens[0]["img"]
-                    img_res = requests.get(img_url, timeout=30)
-                    if img_res.status_code == 200 and len(img_res.content) > 5000:
-                        with open(output_img, "wb") as f:
-                            f.write(img_res.content)
-                        print("[Visual] Berhasil mengunduh gambar dari AI Horde!")
-                        return True
-                break
+            if chk.status_code == 200:
+                info = chk.json()
+                if step % 3 == 0:
+                    print(f"[Visual] Antrean AI Horde: posisi={info.get('queue_position')}, tunggu={info.get('wait_time')}d...")
+                if info.get("done"):
+                    st = requests.get(f"https://aihorde.net/api/v2/generate/status/{job_id}", headers=headers, timeout=15)
+                    gens = st.json().get("generations", [])
+                    if gens and gens[0].get("img"):
+                        img_res = requests.get(gens[0]["img"], timeout=30)
+                        if img_res.status_code == 200 and len(img_res.content) > 4000:
+                            save_raw_bytes_as_jpeg(img_res.content, output_img)
+                            print("[Visual] Berhasil mengunduh gambar dari AI Horde!")
+                            return True
+                    break
     except Exception as e:
         print(f"[Visual] AI Horde gangguan: {e}")
     return False
 
 
-def fetch_scene_image(prompt, width, height, seed, output_img):
-    # Batasi panjang prompt agar URL tidak ditolak server
-    short_prompt = prompt[:280]
-    encoded = urllib.parse.quote(short_prompt, safe="")
+def fetch_scene_image(prompt, aspect_ratio, width, height, seed, output_img):
+    # 1. Coba gambar via Gemini / Imagen (memakai GEMINI_API_KEY yang sudah ada)
+    if generate_via_gemini_image(prompt, aspect_ratio, output_img):
+        return
 
-    # 1. Coba Pollinations (Flux & Turbo) dengan header browser lengkap
-    pollinations_urls = [
-        f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&seed={seed}&model=flux&nologo=true",
-        f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&seed={seed}&model=turbo&nologo=true",
-    ]
-
-    for idx, url in enumerate(pollinations_urls, start=1):
-        try:
-            print(f"[Visual] Mengunduh ilustrasi adegan (Pollinations jalur #{idx})...")
-            r = requests.get(url, headers=BROWSER_HEADERS, timeout=90)
-            content_type = r.headers.get("Content-Type", "")
-            if r.status_code == 200 and "image" in content_type and len(r.content) > 8000:
-                with open(output_img, "wb") as f:
-                    f.write(r.content)
-                print(f"[Visual] Gambar berhasil diunduh ({len(r.content) // 1024} KB)!")
-                return
-            print(f"[Visual] Jalur #{idx} tidak mengembalikan gambar valid (HTTP {r.status_code}, tipe={content_type}).")
-        except Exception as e:
-            print(f"[Visual] Jalur #{idx} timeout/error: {e}")
-
-    # 2. Cadangan otomatis ke AI Horde
-    if generate_via_aihorde(short_prompt, width, height, seed, output_img):
+    # 2. Cadangan gratis tanpa kunci ke AI Horde (512x512 dengan seed terkunci)
+    if generate_via_aihorde(prompt, seed, output_img):
         return
 
     # 3. Fallback terakhir (latar sinematik gelap)
@@ -303,6 +362,18 @@ def fetch_scene_image(prompt, width, height, seed, output_img):
     img.save(output_img)
 
 
+def fit_image_cover(pil_img, target_size):
+    """Menyesuaikan ukuran gambar agar memenuhi layar tanpa membuat wajah terlihat gepeng/tertarik."""
+    tw, th = target_size
+    sw, sh = pil_img.size
+    scale = max(tw / sw, th / sh)
+    nw, nh = int(sw * scale), int(sh * scale)
+    resized = pil_img.resize((nw, nh), Image.Resampling.LANCZOS)
+    left = (nw - tw) // 2
+    top = (nh - th) // 2
+    return resized.crop((left, top, left + tw, top + th))
+
+
 def draw_subtitle(pil_img, speaker, dialogue):
     img = pil_img.convert("RGBA")
     w, h = img.size
@@ -310,7 +381,6 @@ def draw_subtitle(pil_img, speaker, dialogue):
     draw = ImageDraw.Draw(overlay)
 
     try:
-        # Ukuran font proporsional agar tidak kepotong di tepi kanan
         font_size = max(20, int(h * 0.029))
         font_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", font_size)
         font_name = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", int(font_size * 0.85))
@@ -340,7 +410,8 @@ def draw_subtitle(pil_img, speaker, dialogue):
 def create_clip(image_path, audio_path, speaker, dialogue, camera_mode, target_size):
     audio = AudioFileClip(audio_path)
     duration = audio.duration + 0.6
-    base_img = Image.open(image_path).convert("RGB").resize(target_size, Image.Resampling.LANCZOS)
+    raw_img = Image.open(image_path).convert("RGB")
+    base_img = fit_image_cover(raw_img, target_size)
     w, h = target_size
 
     def make_frame(t):
@@ -390,7 +461,7 @@ async def main():
         scene_action = sc.get("scene_action", "emotional drama scene")
 
         full_prompt = f"{visual_style}, {char_desc}, {scene_action}, consistent character design"
-        fetch_scene_image(full_prompt, target_size[0], target_size[1], drama_seed, img_file)
+        fetch_scene_image(full_prompt, aspect, target_size[0], target_size[1], drama_seed, img_file)
         await synthesize_voice(sc.get("dialogue", ""), sc.get("gender", "female"), sc.get("emotion", "calm"), aud_file)
 
         clips.append(
