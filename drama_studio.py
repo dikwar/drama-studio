@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import textwrap
 import urllib.parse
 import numpy as np
@@ -17,21 +18,58 @@ def parse_keys(env_name):
     return [k.strip() for k in raw.split(",") if k.strip()]
 
 
-PROVIDERS = [
-    {
-        "name": "Groq Free",
-        "type": "openai",
-        "url": "https://api.groq.com/openai/v1/chat/completions",
-        "keys": parse_keys("GROQ_API_KEY"),
-        "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
-    },
-    {
-        "name": "Gemini Free",
-        "type": "gemini",
-        "keys": parse_keys("GEMINI_API_KEY"),
-        "models": ["gemini-2.5-flash", "gemini-2.0-flash"],
-    },
-]
+def get_gemini_models(api_key):
+    """Mengambil daftar model Gemini terbaru yang aktif di akun (prioritas gemini-3.8-flash)."""
+    models = ["gemini-3.8-flash"]
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+        res = requests.get(url, timeout=15)
+        if res.status_code == 200:
+            flash_models = []
+            other_models = []
+            for m in res.json().get("models", []):
+                if "generateContent" not in m.get("supportedGenerationMethods", []):
+                    continue
+                name = m.get("name", "").replace("models/", "")
+                lower = name.lower()
+                if "gemini" not in lower:
+                    continue
+                if any(bad in lower for bad in ["embedding", "tts", "image", "veo", "aqa", "robotics"]):
+                    continue
+                if "flash" in lower:
+                    flash_models.append(name)
+                else:
+                    other_models.append(name)
+            for name in flash_models + other_models:
+                if name not in models:
+                    models.append(name)
+    except Exception:
+        pass
+    return models[:5]
+
+
+def get_groq_models(api_key):
+    """Mengambil daftar model teks aktif yang tersedia di akun Groq."""
+    models = []
+    try:
+        res = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=15,
+        )
+        if res.status_code == 200:
+            for m in res.json().get("data", []):
+                mid = m.get("id", "")
+                lower = mid.lower()
+                if any(bad in lower for bad in ["whisper", "tts", "guard", "safeguard", "orpheus", "playai"]):
+                    continue
+                models.append(mid)
+            # Prioritaskan model besar terlebih dahulu
+            models.sort(key=lambda x: (0 if any(k in x.lower() for k in ["70b", "120b", "32b", "20b"]) else 1, x))
+    except Exception:
+        pass
+    return models[:5] if models else ["gpt-oss-20b"]
+
 
 VOICE_MAP = {
     "female": "id-ID-GadisNeural",
@@ -71,77 +109,106 @@ def generate_drama_script(drama_title, story_flow, visual_style):
 
     user_prompt = f"Judul Drama: {drama_title}\nGaya Gambar: {visual_style}\nAlur Cerita:\n{story_flow}"
 
+    gemini_keys = parse_keys("GEMINI_API_KEY")
+    groq_keys = parse_keys("GROQ_API_KEY")
     total_keys_checked = 0
-    for p in PROVIDERS:
-        keys = p["keys"]
-        if not keys:
-            continue
 
-        for idx, api_key in enumerate(keys, start=1):
-            total_keys_checked += 1
-            for model_name in p["models"]:
-                try:
-                    print(f"[AI] Mencoba {p['name']} ({model_name}) - Kunci #{idx}/{len(keys)}...")
-                    if p["type"] == "openai":
-                        res = requests.post(
-                            p["url"],
-                            headers={
-                                "Authorization": f"Bearer {api_key}",
-                                "Content-Type": "application/json",
-                            },
-                            json={
-                                "model": model_name,
-                                "messages": [
-                                    {"role": "system", "content": system_prompt},
-                                    {"role": "user", "content": user_prompt},
-                                ],
-                                "temperature": 0.4,
-                            },
-                            timeout=60,
-                        )
-                    else:
-                        gemini_url = (
-                            f"https://generativelanguage.googleapis.com/v1beta/models/"
-                            f"{model_name}:generateContent?key={api_key}"
-                        )
-                        res = requests.post(
-                            gemini_url,
-                            headers={"Content-Type": "application/json"},
-                            json={
-                                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                                "generationConfig": {"temperature": 0.4},
-                            },
-                            timeout=60,
-                        )
-
-                    if res.status_code == 200:
-                        data = res.json()
-                        if p["type"] == "openai":
-                            content = data["choices"][0]["message"]["content"]
-                        else:
-                            content = data["candidates"][0]["content"]["parts"][0]["text"]
-
-                        match = re.search(r"\{.*\}", content, re.DOTALL)
-                        if match:
-                            parsed = json.loads(match.group(0))
-                            print(f"[AI] Berhasil membuat naskah via {p['name']} ({model_name})!")
+    # 1. Coba semua kunci Gemini dengan auto-deteksi model aktif
+    for idx, api_key in enumerate(gemini_keys, start=1):
+        total_keys_checked += 1
+        for model_name in get_gemini_models(api_key):
+            try:
+                print(f"[AI] Mencoba Gemini ({model_name}) - Kunci #{idx}/{len(gemini_keys)}...")
+                gemini_url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{model_name}:generateContent?key={api_key}"
+                )
+                res = requests.post(
+                    gemini_url,
+                    headers={"Content-Type": "application/json"},
+                    json={
+                        "systemInstruction": {"parts": [{"text": system_prompt}]},
+                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                        "generationConfig": {"temperature": 0.4},
+                    },
+                    timeout=60,
+                )
+                if res.status_code == 200:
+                    content = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    match = re.search(r"\{.*\}", content, re.DOTALL)
+                    if match:
+                        parsed = json.loads(match.group(0))
+                        if isinstance(parsed, dict) and parsed.get("scenes"):
+                            print(f"[AI] Berhasil membuat naskah via Gemini ({model_name})!")
                             return parsed
-                    else:
-                        print(f"[AI] Gagal (HTTP {res.status_code}): {res.text[:180]}")
-                except Exception as e:
-                    print(f"[AI] Gangguan pada {p['name']} ({model_name}): {e}")
+                else:
+                    print(f"[AI] Gemini ({model_name}) gagal (HTTP {res.status_code}): {res.text[:160]}")
+            except Exception as e:
+                print(f"[AI] Gangguan pada Gemini ({model_name}): {e}")
+
+    # 2. Cadangan otomatis: coba semua kunci Groq dengan auto-deteksi model aktif
+    for idx, api_key in enumerate(groq_keys, start=1):
+        total_keys_checked += 1
+        for model_name in get_groq_models(api_key):
+            try:
+                print(f"[AI] Mencoba Groq ({model_name}) - Kunci #{idx}/{len(groq_keys)}...")
+                res = requests.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": model_name,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        "temperature": 0.4,
+                    },
+                    timeout=60,
+                )
+                if res.status_code == 200:
+                    content = res.json()["choices"][0]["message"]["content"]
+                    match = re.search(r"\{.*\}", content, re.DOTALL)
+                    if match:
+                        parsed = json.loads(match.group(0))
+                        if isinstance(parsed, dict) and parsed.get("scenes"):
+                            print(f"[AI] Berhasil membuat naskah via Groq ({model_name})!")
+                            return parsed
+                else:
+                    print(f"[AI] Groq ({model_name}) gagal (HTTP {res.status_code}): {res.text[:160]}")
+            except Exception as e:
+                print(f"[AI] Gangguan pada Groq ({model_name}): {e}")
 
     if total_keys_checked == 0:
-        raise RuntimeError("Belum ada GROQ_API_KEY atau GEMINI_API_KEY di GitHub Secrets.")
+        raise RuntimeError("Belum ada GEMINI_API_KEY atau GROQ_API_KEY di GitHub Secrets.")
     raise RuntimeError(f"Semua {total_keys_checked} API key gagal merespons. Cek detail log di atas.")
 
 
 async def synthesize_voice(text, gender, emotion, output_audio):
+    clean_text = str(text or "").strip() or "..."
     voice = VOICE_MAP.get(gender, "id-ID-GadisNeural")
     prosody = EMOTION_PROSODY.get(emotion, {"rate": "+0%", "pitch": "+0Hz"})
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=prosody["rate"], pitch=prosody["pitch"])
-    await communicate.save(output_audio)
+    for _ in range(2):
+        try:
+            communicate = edge_tts.Communicate(
+                text=clean_text, voice=voice, rate=prosody["rate"], pitch=prosody["pitch"]
+            )
+            await communicate.save(output_audio)
+            return
+        except Exception:
+            await asyncio.sleep(1)
+
+    # Fallback audio hening 2.5 detik jika server TTS sedang sibuk
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+            "-t", "2.5", "-q:a", "9", "-acodec", "libmp3lame", output_audio,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def fetch_scene_image(prompt, width, height, seed, output_img):
@@ -178,7 +245,7 @@ def draw_subtitle(pil_img, speaker, dialogue):
         font_sub = ImageFont.load_default()
         font_name = font_sub
 
-    wrapped = textwrap.fill(dialogue, width=38 if w > h else 26)
+    wrapped = textwrap.fill(str(dialogue), width=38 if w > h else 26)
     lines = wrapped.split("\n")
     line_h = int(h * 0.048)
     box_h = (len(lines) + 1) * line_h + 30
@@ -186,7 +253,7 @@ def draw_subtitle(pil_img, speaker, dialogue):
     box_y1 = h - int(h * 0.04)
 
     draw.rounded_rectangle([(int(w * 0.06), box_y0), (int(w * 0.94), box_y1)], radius=18, fill=(10, 12, 18, 185))
-    draw.text((int(w * 0.09), box_y0 + 12), speaker.upper(), font=font_name, fill=(255, 210, 90, 255))
+    draw.text((int(w * 0.09), box_y0 + 12), str(speaker).upper(), font=font_name, fill=(255, 210, 90, 255))
 
     curr_y = box_y0 + 12 + line_h
     for line in lines:
@@ -246,17 +313,18 @@ async def main():
         active_chars = sc.get("active_characters", [])
         locked_traits = [f"{name} ({char_bible[name]})" for name in active_chars if name in char_bible]
         char_desc = ", ".join(locked_traits)
+        scene_action = sc.get("scene_action", "emotional drama scene")
 
-        full_prompt = f"{visual_style}, {char_desc}, {sc['scene_action']}, consistent character design"
+        full_prompt = f"{visual_style}, {char_desc}, {scene_action}, consistent character design"
         fetch_scene_image(full_prompt, target_size[0], target_size[1], drama_seed, img_file)
-        await synthesize_voice(sc["dialogue"], sc.get("gender", "female"), sc.get("emotion", "calm"), aud_file)
+        await synthesize_voice(sc.get("dialogue", ""), sc.get("gender", "female"), sc.get("emotion", "calm"), aud_file)
 
         clips.append(
             create_clip(
                 img_file,
                 aud_file,
                 sc.get("speaker_name", "Narator"),
-                sc["dialogue"],
+                sc.get("dialogue", ""),
                 sc.get("camera", "zoom_in"),
                 target_size,
             )
