@@ -1,0 +1,75 @@
+name: Render Video Animasi AI
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Ide atau topik cerita animasi"
+        required: true
+        type: string
+      style:
+        description: "Gaya visual animasi"
+        required: true
+        type: string
+      voice:
+        description: "Suara narator Indonesia"
+        required: true
+        type: string
+      aspect_ratio:
+        description: "Rasio layar (9:16 atau 16:9)"
+        required: true
+        type: string
+      scene_count:
+        description: "Jumlah adegan"
+        required: true
+        type: string
+      bgm_mood:
+        description: "Mood musik latar (warm, emotional, epic, none)"
+        required: false
+        default: "warm"
+        type: string
+      custom_storyboard:
+        description: "JSON storyboard manual (opsional)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  render-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg, OpenCV & DejaVu Fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libgl1 fonts-dejavu-core
+
+      - name: Setup Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install Python Packages
+        run: pip install -r requirements.txt
+
+      - name: Generate Video Animasi
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          TOPIC: ${{ inputs.topic }}
+          STYLE: ${{ inputs.style }}
+          VOICE: ${{ inputs.voice }}
+          ASPECT_RATIO: ${{ inputs.aspect_ratio }}
+          SCENE_COUNT: ${{ inputs.scene_count }}
+          BGM_MOOD: ${{ inputs.bgm_mood }}
+          CUSTOM_STORYBOARD: ${{ inputs.custom_storyboard }}
+        run: python generate_animasi.py
+
+      - name: Upload Hasil Video MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: Video-Animasi-AI
+          path: output/animasi_final.mp4
+          retention-days: 7
