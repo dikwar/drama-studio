@@ -3,94 +3,474 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Studio Drama Pribadi</title>
-  <style>
-    body { font-family: system-ui, sans-serif; background: #0f1117; color: #e2e8f0; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
-    .card { background: #1a1d27; padding: 1.4rem; border-radius: 12px; border: 1px solid #2d3343; margin-bottom: 1rem; }
-    label { display: block; font-weight: 600; margin-bottom: 0.35rem; font-size: 0.9rem; color: #94a3b8; }
-    small { display: block; color: #64748b; margin-top: -0.7rem; margin-bottom: 0.9rem; font-size: 0.8rem; }
-    input, textarea, select { width: 100%; padding: 0.75rem; border-radius: 8px; border: 1px solid #334155; background: #0f1117; color: #fff; margin-bottom: 1rem; box-sizing: border-box; font-size: 0.95rem; }
-    button { width: 100%; padding: 0.9rem; border: none; border-radius: 8px; background: #6366f1; color: white; font-weight: bold; font-size: 1rem; cursor: pointer; }
-    button:hover { background: #4f46e5; }
-    .status { margin-top: 1rem; padding: 0.9rem; border-radius: 8px; background: #1e293b; font-size: 0.9rem; display: none; line-height: 1.5; }
-    a { color: #38bdf8; }
-  </style>
+  <title>Animasi AI Studio Pro — Zero-Fail Cloud Generator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
-<body>
-  <h2>🎬 Studio Animasi Drama Pribadi</h2>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div class="max-w-2xl w-full bg-slate-900/90 backdrop-blur border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
+    <!-- Header -->
+    <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-xl font-bold bg-gradient-to-r from-indigo-400 via-sky-400 to-emerald-400 bg-clip-text text-transparent">
+          Animasi AI Studio Pro
+        </h1>
+        <p class="text-xs text-slate-400">5-Tier Anti-Limit • 2.5D Parallax • Auto BGM • Zero Black Screen</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="loadHistory()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
+          Riwayat Video
+        </button>
+        <span class="text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+          100% Free
+        </span>
+      </div>
+    </div>
 
-  <div class="card">
-    <label>Nama Repo GitHub (dikwar/drama-studio)</label>
-    <input id="repo" placeholder="username/studio-drama" />
-    <label>GitHub Personal Access Token</label>
-    <input id="token" type="password" placeholder="github_pat_..." />
-    <small>Otomatis tersimpan di browser perangkatmu saja.</small>
-  </div>
+    <!-- Pengaturan GitHub -->
+    <details id="configPanel" class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 text-sm">
+      <summary class="cursor-pointer font-medium text-slate-300 select-none">
+        Pengaturan Koneksi GitHub (Isi Sekali)
+      </summary>
+      <div class="grid grid-cols-2 gap-3 mt-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Username GitHub</label>
+          <input id="ghUser" type="text" placeholder="DhikaAnwar"
+            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Nama Repository</label>
+          <input id="ghRepo" type="text" placeholder="mizyan-animasi-studio"
+            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none" />
+        </div>
+        <div class="col-span-2">
+          <label class="block text-xs text-slate-400 mb-1">GitHub Token (Classic: centang repo & workflow)</label>
+          <input id="ghToken" type="password" placeholder="ghp_xxxxxxxxxxxx"
+            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none" />
+        </div>
+      </div>
+    </details>
 
-  <div class="card">
-    <label>Judul Drama</label>
-    <input id="title" placeholder="Contoh: Janji di Bawah Hujan" />
-    <small>Judul SAMA = karakter tetap konsisten. Judul BEDA = karakter baru.</small>
+    <!-- Mode Switcher -->
+    <div class="grid grid-cols-2 gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-medium">
+      <button id="tabAuto" onclick="switchMode('auto')" class="py-2 rounded-lg bg-indigo-600 text-white transition">
+        Mode Otomatis (Ide Cerita)
+      </button>
+      <button id="tabManual" onclick="switchMode('manual')" class="py-2 rounded-lg text-slate-400 hover:text-white transition">
+        Mode Sutradara (Edit Adegan)
+      </button>
+    </div>
 
-    <label>Alur Cerita / Prompt Drama</label>
-    <textarea id="story" rows="5" placeholder="Adegan 1: Rani menunggu di halte bus sambil memeluk buku catatan dengan wajah sedih. Adegan 2: Bima datang berlari membawa payung dan meminta maaf..."></textarea>
+    <!-- Form Auto Mode -->
+    <div id="autoPanel" class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium mb-1">Ide / Topik Cerita Animasi</label>
+        <textarea id="topic" rows="3" maxlength="500" placeholder="Contoh: Kisah anak kecil yang menemukan lentera ajaib di tengah hutan berkabut..."
+          class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm focus:outline-none focus:border-indigo-500"></textarea>
+      </div>
+    </div>
 
-    <label>Gaya Gambar Animasi</label>
-    <input id="style" value="2D modern anime drama illustration, expressive face, cinematic lighting" />
+    <!-- Form Manual Director Mode -->
+    <div id="manualPanel" class="hidden space-y-3 bg-slate-950/60 border border-slate-800 rounded-xl p-3.5">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Deskripsi Karakter Utama (Bahasa Inggris agar konsisten)</label>
+        <input id="charSheet" type="text" maxlength="250" placeholder="Contoh: A cute 8-year-old Indonesian boy wearing a red hoodie and blue backpack"
+          class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none" />
+      </div>
+      <div id="manualScenesList" class="space-y-2.5 max-h-64 overflow-y-auto pr-1"></div>
+      <button type="button" onclick="addManualScene()"
+        class="w-full py-2 rounded-lg border border-dashed border-slate-700 hover:border-indigo-500 text-xs text-slate-300 transition">
+        + Tambah Adegan Baru (Maks. 6 Adegan)
+      </button>
+    </div>
 
-    <label>Ukuran Video</label>
-    <select id="ratio">
-      <option value="16:9">16:9 (YouTube / Layar Lebar)</option>
-      <option value="9:16">9:16 (TikTok / Reels / Shorts)</option>
-    </select>
+    <!-- Pengaturan Global Video -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Gaya Visual Animasi</label>
+        <select id="style" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+          <option value="3D Pixar Disney animation style, vibrant lighting, expressive character, 8k">3D Pixar / Disney</option>
+          <option value="Studio Ghibli anime style, hand-painted background, soft warm lighting">Anime Ghibli</option>
+          <option value="Cute 2D children storybook illustration, pastel colors, clean lines">2D Kartun Anak</option>
+          <option value="3D stylized cyberpunk animation, neon glow, cinematic depth of field">3D Cyberpunk</option>
+        </select>
+      </div>
 
-    <button onclick="mulaiRender()">🚀 Buat Video Drama Sekarang</button>
-    <div id="status" class="status"></div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Suara Narator Indonesia</label>
+        <select id="voice" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+          <option value="id-ID-GadisNeural">Gadis (Wanita - Hangat)</option>
+          <option value="id-ID-ArdiNeural">Ardi (Pria - Tegas)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Format Video</label>
+        <select id="aspect" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+          <option value="9:16">9:16 (TikTok / Reels / Shorts)</option>
+          <option value="16:9">16:9 (YouTube Landscape)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Mood Musik Latar (BGM)</label>
+        <select id="bgmMood" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+          <option value="warm">Ceria & Hangat (Auto-Ducking)</option>
+          <option value="emotional">Sedih & Emosional</option>
+          <option value="epic">Petualangan Epik</option>
+          <option value="none">Tanpa Musik (Hanya Suara)</option>
+        </select>
+      </div>
+
+      <div id="sceneCountWrap" class="col-span-1 sm:col-span-2">
+        <label class="block text-xs text-slate-400 mb-1">Jumlah Adegan (Mode Otomatis)</label>
+        <select id="scenes" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+          <option value="3">3 Adegan (~20 detik)</option>
+          <option value="4" selected>4 Adegan (~30 detik)</option>
+          <option value="6">6 Adegan (~45 detik)</option>
+        </select>
+      </div>
+    </div>
+
+    <button id="btnGenerate" onclick="triggerRender()"
+      class="w-full py-3 rounded-xl font-semibold bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 transition shadow-lg shadow-indigo-600/25 disabled:opacity-50">
+      Generate Video Animasi
+    </button>
+
+    <!-- Status Monitor -->
+    <div id="statusBox" class="hidden bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 text-sm">
+      <div class="flex items-center justify-between">
+        <span id="statusText" class="text-sky-400 font-medium">Menghubungkan ke GitHub...</span>
+        <a id="runLink" href="#" target="_blank" class="text-xs text-indigo-400 hover:underline">Log GitHub</a>
+      </div>
+      <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+        <div id="progressBar" class="bg-gradient-to-r from-indigo-500 to-emerald-400 h-2 rounded-full transition-all duration-700" style="width: 10%"></div>
+      </div>
+      <p id="statusSub" class="text-xs text-slate-400">Estimasi render cloud: 1–2 menit. Video akan tampil otomatis setelah selesai.</p>
+    </div>
+
+    <!-- Video Player & Download -->
+    <div id="resultBox" class="hidden bg-slate-950 border border-emerald-500/30 rounded-xl p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-sm font-semibold text-emerald-400">Video Animasi Siap!</span>
+        <a id="downloadBtn" download="animasi_final.mp4"
+          class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition">
+          Unduh MP4
+        </a>
+      </div>
+      <video id="videoPreview" controls playsinline class="w-full rounded-lg bg-black max-h-96 mx-auto"></video>
+    </div>
+
+    <!-- Riwayat Render -->
+    <div id="historyBox" class="hidden bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold text-slate-300">Riwayat Render Terakhir (Klik untuk Putar)</span>
+        <button onclick="document.getElementById('historyBox').classList.add('hidden')" class="text-xs text-slate-500 hover:text-slate-300">Tutup</button>
+      </div>
+      <div id="historyList" class="space-y-2 text-xs"></div>
+    </div>
   </div>
 
   <script>
-    document.getElementById('repo').value = localStorage.getItem('gh_repo') || '';
-    document.getElementById('token').value = localStorage.getItem('gh_token') || '';
+    let currentMode = "auto";
+    let activePollTimer = null;
+    const WORKFLOW_FILE = "render_animasi.yml";
 
-    async function mulaiRender() {
-      const repo = document.getElementById('repo').value.trim();
-      const token = document.getElementById('token').value.trim();
-      const title = document.getElementById('title').value.trim();
-      const story = document.getElementById('story').value.trim();
-      const style = document.getElementById('style').value.trim();
-      const ratio = document.getElementById('ratio').value;
-      const statusBox = document.getElementById('status');
+    const fields = ["ghUser", "ghRepo", "ghToken"];
+    fields.forEach(id => {
+      const el = document.getElementById(id);
+      el.value = localStorage.getItem(id) || "";
+      el.addEventListener("input", () => localStorage.setItem(id, el.value.trim()));
+    });
 
-      if (!repo || !token || !title || !story) {
-        alert('Isi dulu Nama Repo, Token GitHub, Judul Drama, dan Alur Ceritanya ya.');
+    if (!localStorage.getItem("ghToken")) {
+      document.getElementById("configPanel").open = true;
+    }
+
+    function switchMode(mode) {
+      currentMode = mode;
+      const isAuto = mode === "auto";
+      document.getElementById("autoPanel").classList.toggle("hidden", !isAuto);
+      document.getElementById("sceneCountWrap").classList.toggle("hidden", !isAuto);
+      document.getElementById("manualPanel").classList.toggle("hidden", isAuto);
+
+      document.getElementById("tabAuto").className = isAuto
+        ? "py-2 rounded-lg bg-indigo-600 text-white transition"
+        : "py-2 rounded-lg text-slate-400 hover:text-white transition";
+      document.getElementById("tabManual").className = !isAuto
+        ? "py-2 rounded-lg bg-indigo-600 text-white transition"
+        : "py-2 rounded-lg text-slate-400 hover:text-white transition";
+
+      if (!isAuto && document.getElementById("manualScenesList").children.length === 0) {
+        addManualScene();
+        addManualScene();
+      }
+    }
+
+    function addManualScene() {
+      const list = document.getElementById("manualScenesList");
+      if (list.children.length >= 6) {
+        alert("Maksimal 6 adegan manual agar tetap ringan dan cepat.");
+        return;
+      }
+      const idx = list.children.length + 1;
+      const div = document.createElement("div");
+      div.className = "bg-slate-900 border border-slate-800 rounded-lg p-2.5 space-y-2 scene-item";
+      div.innerHTML = `
+        <div class="flex items-center justify-between text-xs text-slate-400">
+          <span class="font-semibold text-indigo-400">Adegan #${idx}</span>
+          <button type="button" onclick="this.closest('.scene-item').remove()" class="text-rose-400 hover:underline">Hapus</button>
+        </div>
+        <input type="text" maxlength="160" class="sc-narration w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs"
+          placeholder="Narasi bahasa Indonesia (maksimal 16 kata)..." />
+        <input type="text" maxlength="200" class="sc-visual w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs"
+          placeholder="Visual adegan dalam bahasa Inggris (misal: walking in a glowing forest at night)..." />
+      `;
+      list.appendChild(div);
+    }
+
+    function getAuth() {
+      const user = document.getElementById("ghUser").value.trim();
+      const repo = document.getElementById("ghRepo").value.trim();
+      const token = document.getElementById("ghToken").value.trim();
+      if (!user || !repo || !token) {
+        document.getElementById("configPanel").open = true;
+        alert("Lengkapi Username, Nama Repository, dan GitHub Token terlebih dahulu.");
+        return null;
+      }
+      return {
+        user,
+        repo,
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Accept": "application/vnd.github+json"
+        }
+      };
+    }
+
+    async function triggerRender() {
+      const auth = getAuth();
+      if (!auth) return;
+
+      let topic = document.getElementById("topic").value.trim();
+      let customStoryboardJson = "";
+      let sceneCount = document.getElementById("scenes").value;
+
+      if (currentMode === "manual") {
+        const items = [...document.querySelectorAll(".scene-item")];
+        const scenes = items.map(el => ({
+          narration: el.querySelector(".sc-narration").value.trim(),
+          visual_prompt: el.querySelector(".sc-visual").value.trim() || "standing in a scenic landscape",
+          motion_prompt: "Character moves naturally, smooth cinematic animation"
+        })).filter(s => s.narration.length > 0);
+
+        if (scenes.length === 0) {
+          alert("Isi minimal 1 narasi adegan pada Mode Sutradara.");
+          return;
+        }
+        customStoryboardJson = JSON.stringify({
+          title: "Custom Storyboard",
+          character_sheet: document.getElementById("charSheet").value.trim(),
+          scenes
+        });
+        topic = scenes[0].narration;
+        sceneCount = String(scenes.length);
+      } else if (!topic) {
+        alert("Isi ide cerita animasi terlebih dahulu.");
         return;
       }
 
-      localStorage.setItem('gh_repo', repo);
-      localStorage.setItem('gh_token', token);
-
-      statusBox.style.display = 'block';
-      statusBox.innerHTML = '⏳ Mengirim perintah ke GitHub...';
-
-      const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/create-drama.yml/dispatches`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/vnd.github+json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          ref: 'main',
-          inputs: { drama_title: title, story_flow: story, visual_style: style, aspect_ratio: ratio }
-        })
-      });
-
-      if (res.status === 204) {
-        statusBox.innerHTML = `✅ <b>Berhasil!</b> Video drama sedang dibuat otomatis di server GitHub (sekitar 1–2 menit).<br><br>👉 <a href="https://github.com/${repo}/actions" target="_blank">Klik di sini untuk pantau progres & unduh videonya</a>`;
-      } else {
-        const err = await res.text();
-        statusBox.innerHTML = `❌ Gagal memulai (${res.status}): ${err}`;
+      if (activePollTimer) {
+        clearInterval(activePollTimer);
+        activePollTimer = null;
       }
+
+      const btn = document.getElementById("btnGenerate");
+      const statusBox = document.getElementById("statusBox");
+      const resultBox = document.getElementById("resultBox");
+      const statusText = document.getElementById("statusText");
+      const progressBar = document.getElementById("progressBar");
+      const runLink = document.getElementById("runLink");
+
+      btn.disabled = true;
+      btn.textContent = "Sedang Merender di Cloud...";
+      statusBox.classList.remove("hidden");
+      resultBox.classList.add("hidden");
+      progressBar.style.width = "12%";
+      statusText.textContent = "Memeriksa repository & branch...";
+
+      try {
+        const repoRes = await fetch(`https://api.github.com/repos/${auth.user}/${auth.repo}`, { headers: auth.headers });
+        if (!repoRes.ok) throw new Error(`Repository tidak ditemukan atau Token salah (HTTP ${repoRes.status}).`);
+        const repoData = await repoRes.json();
+        const defaultBranch = repoData.default_branch || "main";
+
+        const dispatchTimestamp = Date.now() - 8000;
+
+        statusText.textContent = "Mengirim perintah ke server render...";
+        progressBar.style.width = "22%";
+
+        const dispatchRes = await fetch(
+          `https://api.github.com/repos/${auth.user}/${auth.repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`,
+          {
+            method: "POST",
+            headers: auth.headers,
+            body: JSON.stringify({
+              ref: defaultBranch,
+              inputs: {
+                topic: topic,
+                style: document.getElementById("style").value,
+                voice: document.getElementById("voice").value,
+                aspect_ratio: document.getElementById("aspect").value,
+                scene_count: sceneCount,
+                bgm_mood: document.getElementById("bgmMood").value,
+                custom_storyboard: customStoryboardJson
+              }
+            })
+          }
+        );
+
+        if (!dispatchRes.ok) {
+          throw new Error(`Gagal memulai workflow (HTTP ${dispatchRes.status}). Pastikan file .github/workflows/${WORKFLOW_FILE} ada & token punya izin workflow.`);
+        }
+
+        runLink.href = `https://github.com/${auth.user}/${auth.repo}/actions/workflows/${WORKFLOW_FILE}`;
+        statusText.textContent = "Menunggu runner GitHub Actions aktif...";
+        pollLatestRun(auth, dispatchTimestamp);
+      } catch (err) {
+        statusText.textContent = "Error: " + err.message;
+        btn.disabled = false;
+        btn.textContent = "Generate Video Animasi";
+      }
+    }
+
+    function pollLatestRun(auth, dispatchTimestamp) {
+      const statusText = document.getElementById("statusText");
+      const progressBar = document.getElementById("progressBar");
+      const runLink = document.getElementById("runLink");
+      const btn = document.getElementById("btnGenerate");
+      let fakeProgress = 26;
+
+      activePollTimer = setInterval(async () => {
+        try {
+          const r = await fetch(
+            `https://api.github.com/repos/${auth.user}/${auth.repo}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=5`,
+            { headers: auth.headers }
+          );
+          const data = await r.json();
+          const run = (data.workflow_runs || []).find(
+            item => new Date(item.created_at).getTime() >= dispatchTimestamp
+          );
+          if (!run) return;
+
+          runLink.href = run.html_url;
+
+          if (run.status === "completed") {
+            clearInterval(activePollTimer);
+            activePollTimer = null;
+            btn.disabled = false;
+            btn.textContent = "Generate Video Animasi";
+
+            if (run.conclusion === "success") {
+              progressBar.style.width = "95%";
+              statusText.textContent = "Render selesai! Mengunduh & mengekstrak MP4...";
+              await loadArtifactVideo(auth, run.id);
+              progressBar.style.width = "100%";
+              statusText.textContent = "Selesai! Video berhasil dimuat.";
+            } else {
+              statusText.textContent = `Render gagal (${run.conclusion}). Klik 'Log GitHub' untuk detail.`;
+            }
+          } else {
+            fakeProgress = Math.min(fakeProgress + 5, 90);
+            progressBar.style.width = `${fakeProgress}%`;
+            statusText.textContent = `Sedang merender adegan (${run.status})...`;
+          }
+        } catch (e) {}
+      }, 6500);
+    }
+
+    async function loadArtifactVideo(auth, runId) {
+      try {
+        const artRes = await fetch(
+          `https://api.github.com/repos/${auth.user}/${auth.repo}/actions/runs/${runId}/artifacts`,
+          { headers: auth.headers }
+        );
+        const artData = await artRes.json();
+        const artifact = artData.artifacts?.find(a => a.name === "Video-Animasi-AI");
+        if (!artifact) {
+          alert("Artifact video sudah kedaluwarsa (>7 hari) atau belum tersedia.");
+          return;
+        }
+
+        const zipRes = await fetch(artifact.archive_download_url, { headers: auth.headers });
+        const zipBlob = await zipRes.blob();
+        const zip = await JSZip.loadAsync(zipBlob);
+        const mp4File = zip.file("animasi_final.mp4");
+        if (!mp4File) return;
+
+        const mp4Blob = await mp4File.async("blob");
+        const videoUrl = URL.createObjectURL(new Blob([mp4Blob], { type: "video/mp4" }));
+
+        const preview = document.getElementById("videoPreview");
+        const dlBtn = document.getElementById("downloadBtn");
+        preview.src = videoUrl;
+        dlBtn.href = videoUrl;
+        document.getElementById("resultBox").classList.remove("hidden");
+      } catch (e) {
+        document.getElementById("statusSub").textContent =
+          "Video siap! Klik 'Log GitHub' di kanan atas lalu unduh Video-Animasi-AI di bagian Artifacts.";
+      }
+    }
+
+    async function loadHistory() {
+      const auth = getAuth();
+      if (!auth) return;
+
+      const historyBox = document.getElementById("historyBox");
+      const historyList = document.getElementById("historyList");
+      historyBox.classList.remove("hidden");
+      historyList.innerHTML = `<p class="text-slate-400">Memuat riwayat dari GitHub Actions...</p>`;
+
+      try {
+        const r = await fetch(
+          `https://api.github.com/repos/${auth.user}/${auth.repo}/actions/workflows/${WORKFLOW_FILE}/runs?status=completed&per_page=8`,
+          { headers: auth.headers }
+        );
+        const data = await r.json();
+        const runs = (data.workflow_runs || []).filter(x => x.conclusion === "success").slice(0, 5);
+
+        if (runs.length === 0) {
+          historyList.innerHTML = `<p class="text-slate-400">Belum ada riwayat video yang berhasil dirender.</p>`;
+          return;
+        }
+
+        historyList.innerHTML = runs.map(run => {
+          const dt = new Date(run.created_at).toLocaleString("id-ID");
+          return `
+            <div class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+              <div>
+                <p class="font-medium text-slate-200">Render #${run.run_number}</p>
+                <p class="text-[11px] text-slate-400">${dt}</p>
+              </div>
+              <button onclick="playFromHistory(${run.id})"
+                class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium">
+                Putar & Unduh
+              </button>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        historyList.innerHTML = `<p class="text-rose-400">Gagal memuat riwayat: ${e.message}</p>`;
+      }
+    }
+
+    async function playFromHistory(runId) {
+      const auth = getAuth();
+      if (!auth) return;
+      document.getElementById("statusBox").classList.remove("hidden");
+      document.getElementById("statusText").textContent = "Mengunduh video dari riwayat...";
+      await loadArtifactVideo(auth, runId);
+      document.getElementById("statusText").textContent = "Video riwayat siap diputar!";
     }
   </script>
 </body>
