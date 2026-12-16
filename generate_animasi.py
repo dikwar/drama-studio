@@ -237,26 +237,26 @@ async def _edge_tts_save(text, voice_name, output_path):
 
 
 def generate_guaranteed_tts(text, output_path):
-    voices_to_try = [VOICE, "id-ID-GadisNeural" if VOICE != "id-ID-GadisNeural" else "id-ID-ArdiNeural"]
+    # Jalur 1: Microsoft Edge Neural TTS
+    try:
+        asyncio.run(_edge_tts_save(text, VOICE, output_path))
+        if os.path.exists(output_path) and os.path.getsize(output_path) > 1024:
+            print(f"[TTS] Berhasil via Edge-TTS ({VOICE})")
+            return
+    except Exception as e:
+        print(f"[Edge-TTS] Dilewati ({e}), langsung beralih ke Google TTS...")
 
-    for v in voices_to_try:
-        for attempt in range(2):
-            try:
-                asyncio.run(_edge_tts_save(text, v, output_path))
-                if os.path.exists(output_path) and os.path.getsize(output_path) > 1024:
-                    return
-            except Exception as e:
-                print(f"[Edge-TTS] {v} percobaan {attempt + 1} gagal: {e}")
-                time.sleep(1.2)
-
+    # Jalur 2: Google TTS (gTTS) - Cepat & Kebal Blokir IP Cloud
     try:
         tts = gTTS(text=text, lang="id", slow=False)
         tts.save(output_path)
         if os.path.exists(output_path) and os.path.getsize(output_path) > 1024:
+            print("[TTS] Berhasil via Google TTS (gTTS)")
             return
     except Exception as e:
         print(f"[gTTS] Gagal: {e}")
 
+    # Jalur 3: Audio senyap berdurasi proporsional agar pipeline tidak pernah crash
     est_dur = max(2.5, len(text.split()) * 0.45)
     subprocess.run(
         ["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", str(est_dur), output_path],
@@ -294,7 +294,6 @@ def save_if_valid_image(raw_bytes, output_path):
         img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
         w, h = img.size
 
-        # Tolak gambar kotak 1:1 (indikasi banner peringatan limit saat meminta 9:16 atau 16:9)
         if abs(w - h) < 25:
             print(f"[Validasi] Ditolak (gambar kotak {w}x{h}, indikasi banner limit)")
             return False
@@ -359,23 +358,24 @@ def draw_illustrated_fallback_scene(output_path, seed):
 def generate_guaranteed_image(prompt, output_path, seed):
     encoded = urllib.parse.quote(prompt)
 
-    # Tier 1: Pollinations AI (flux & turbo tanpa enhance=true agar tidak timeout)
+    # Tier 1: Pollinations AI (flux & turbo dengan jeda anti-429)
     for model in ["flux", "turbo"]:
-        for attempt in range(2):
-            try:
-                url = (
-                    f"https://image.pollinations.ai/prompt/{encoded}"
-                    f"?width={WIDTH}&height={HEIGHT}&seed={seed + attempt * 13}&nologo=true&model={model}"
-                )
-                r = requests.get(url, headers=HEADERS_BROWSER, timeout=55)
-                ctype = r.headers.get("Content-Type", "")
-                if r.status_code == 200 and "image" in ctype:
-                    if save_if_valid_image(r.content, output_path):
-                        print(f"[Gambar] Berhasil via Pollinations ({model})")
-                        return True
-            except Exception as e:
-                print(f"[Pollinations-{model}] Percobaan {attempt + 1} gagal: {e}")
-            time.sleep(1.2)
+        try:
+            url = (
+                f"https://image.pollinations.ai/prompt/{encoded}"
+                f"?width={WIDTH}&height={HEIGHT}&seed={seed}&nologo=true&model={model}"
+            )
+            r = requests.get(url, headers=HEADERS_BROWSER, timeout=60)
+            ctype = r.headers.get("Content-Type", "")
+            if r.status_code == 200 and "image" in ctype:
+                if save_if_valid_image(r.content, output_path):
+                    print(f"[Gambar] Berhasil via Pollinations ({model})")
+                    return True
+            else:
+                print(f"[Pollinations-{model}] Status {r.status_code}, beralih jalur...")
+        except Exception as e:
+            print(f"[Pollinations-{model}] Dilewati: {e}")
+        time.sleep(3.5)
 
     # Tier 2: Hugging Face Free Serverless
     for idx, key in enumerate(HF_KEYS):
@@ -391,11 +391,11 @@ def generate_guaranteed_image(prompt, output_path, seed):
             except Exception as e:
                 print(f"[HF-T2I] Key #{idx + 1} ({hf_model}) dilewati: {e}")
 
-    # Tier 3: Stable Horde Anonymous Grid (Ukuran 512x768 / 768x512 = antrean worker tercepat)
+    # Tier 3: Stable Horde Anonymous Grid
     try:
         print("[Gambar] Mencoba Stable Horde Free Grid...")
         sh_w, sh_h = (512, 768) if ASPECT_RATIO == "9:16" else (768, 512)
-        sh_headers = {"apikey": "0000000000", "Client-Agent": "AnimasiStudioPro:6.0:github"}
+        sh_headers = {"apikey": "0000000000", "Client-Agent": "AnimasiStudioPro:7.0:github"}
         submit = requests.post(
             "https://stablehorde.net/api/v2/generate/async",
             headers=sh_headers,
@@ -486,7 +486,6 @@ def build_vignette_mask(width, height):
 
 
 def build_godrays_overlay(width, height):
-    """Membuat berkas cahaya sinematik diagonal lembut."""
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
     angle = (xx * 0.75 + yy * 0.45) / (width * 0.14)
     rays = 0.5 + 0.5 * np.sin(angle) * np.cos(angle * 0.5)
@@ -533,7 +532,6 @@ def extract_fg_and_clean_bg(img_bgr):
 
 
 def apply_organic_wind_mesh(img_bgr, base_x, base_y, phase, amp_x=4.5, amp_y=2.5):
-    """Menerapkan gelombang angin & napas organik pada rambut, pakaian, dan dedaunan via cv2.remap."""
     wave_x = amp_x * np.sin(base_y * 0.012 + phase) * np.sin(base_x * 0.006 + phase * 0.7)
     wave_y = amp_y * np.cos(base_x * 0.010 + phase * 0.9)
     map_x = (base_x + wave_x).astype(np.float32)
@@ -542,13 +540,6 @@ def apply_organic_wind_mesh(img_bgr, base_x, base_y, phase, amp_x=4.5, amp_y=2.5
 
 
 def render_living_anime_scene(img_a_path, img_b_path, audio_path, video_out_path, duration, seed, scene_idx=0):
-    """
-    Merender animasi hidup berlapis:
-    - Dual-pose morphing (Pose A -> Pose B)
-    - Simulasi angin & napas organik (cv2.remap)
-    - Gerakan sinkron suara narator (audio-reactive)
-    - Kamera sinematik 6-mode + god-rays + bokeh 2 lapis
-    """
     fps = 24
     total_frames = max(int(round(duration * fps)) + 4, 30)
     audio_env = extract_audio_envelope(audio_path, total_frames)
@@ -614,7 +605,6 @@ def render_living_anime_scene(img_a_path, img_b_path, audio_path, video_out_path
         ease = 0.5 - 0.5 * math.cos(progress * math.pi)
         voice_energy = float(audio_env[f]) if f < len(audio_env) else 0.0
 
-        # Transisi halus antar Pose A dan Pose B
         if has_pose_b:
             morph_t = np.clip((progress - 0.18) / 0.64, 0.0, 1.0)
             morph_ease = morph_t * morph_t * (3.0 - 2.0 * morph_t)
@@ -624,33 +614,31 @@ def render_living_anime_scene(img_a_path, img_b_path, audio_path, video_out_path
         else:
             cur_fg, cur_bg, cur_alpha = img_a, bg_a, alpha_a
 
-        # Simulasi angin & napas organik pada latar & karakter
         wind_phase = f * 0.14
         bg_waved = apply_organic_wind_mesh(cur_bg, base_x, base_y, wind_phase * 0.7, amp_x=3.5, amp_y=2.0)
         fg_waved = apply_organic_wind_mesh(cur_fg, base_x, base_y, wind_phase * 1.3, amp_x=5.5, amp_y=3.2)
 
-        # 6 Variasi Gerakan Kamera Sinematik
-        if cam_mode == 0:  # Dramatic Push-In
+        if cam_mode == 0:
             bg_scale = 1.05 + 0.16 * ease
             bg_dx = 28 * (ease - 0.5)
             bg_dy = -22 * ease
-        elif cam_mode == 1:  # Left-to-Right Cinematic Pan
+        elif cam_mode == 1:
             bg_scale = 1.15 + 0.05 * ease
             bg_dx = -48 + 96 * ease
             bg_dy = 12 * math.sin(progress * math.pi)
-        elif cam_mode == 2:  # Hero Tilt-Up Reveal
+        elif cam_mode == 2:
             bg_scale = 1.18 - 0.10 * ease
             bg_dx = 15 * math.sin(progress * math.pi)
             bg_dy = 45 - 90 * ease
-        elif cam_mode == 3:  # Right-to-Left Dynamic Pan
+        elif cam_mode == 3:
             bg_scale = 1.15 + 0.05 * ease
             bg_dx = 48 - 96 * ease
             bg_dy = -12 * math.sin(progress * math.pi)
-        elif cam_mode == 4:  # Pull-Out Epic Reveal
+        elif cam_mode == 4:
             bg_scale = 1.22 - 0.16 * ease
             bg_dx = -26 * (ease - 0.5)
             bg_dy = 20 * ease
-        else:  # Action Orbit Drift
+        else:
             bg_scale = 1.12 + 0.08 * math.sin(progress * math.pi)
             bg_dx = 36 * math.sin(progress * 1.5 * math.pi)
             bg_dy = 24 * math.cos(progress * 1.5 * math.pi) - 12
@@ -661,7 +649,6 @@ def render_living_anime_scene(img_a_path, img_b_path, audio_path, video_out_path
         ])
         frame_bg = cv2.warpAffine(bg_waved, M_bg, (WIDTH, HEIGHT), borderMode=cv2.BORDER_REFLECT_101)
 
-        # Gerak karakter depan (1.8x parallax + ayunan napas + reaksi suara narator)
         fg_scale = bg_scale * (1.03 + 0.05 * ease + 0.015 * voice_energy)
         fg_dx = -bg_dx * 1.55 + 6.0 * math.sin(progress * 4.0 * math.pi)
         fg_dy = -bg_dy * 1.25 + 12.0 * math.sin(progress * 5.0 * math.pi) - (9.0 * voice_energy)
@@ -676,11 +663,9 @@ def render_living_anime_scene(img_a_path, img_b_path, audio_path, video_out_path
 
         composed = frame_fg * alpha_warped + frame_bg * (1.0 - alpha_warped)
 
-        # Tambahkan berkas cahaya sinematik berdenyut halus
         ray_pulse = 0.75 + 0.25 * math.sin(f * 0.12) + 0.20 * voice_energy
         composed = np.clip(composed * vignette + godrays * ray_pulse, 0, 255).astype(np.uint8)
 
-        # Partikel cahaya 2 lapis (kedalaman 3D)
         overlay = composed.copy()
         for p in far_particles:
             px = int((p["x"] + p["vx"] * f) % WIDTH)
@@ -883,6 +868,7 @@ def main():
 
         has_b = False
         if ok_a and elapsed_a < 22.0:
+            time.sleep(3.5)  # Jeda aman agar Pollinations tidak kena rate-limit IP
             prompt_b = f"{STYLE}, {shot}, {char_sheet}, {visual_end}, bright vibrant colors, cinematic lighting"
             has_b = generate_guaranteed_image(prompt_b, img_file_b, seed=scene_seed)
 
@@ -907,7 +893,7 @@ def main():
         if idx == 0:
             vid_clip = vid_clip.fx(vfx.fadein, 0.35)
         else:
-            vid_clip = vid_clip.fx(vfx.crossfadein, crossfade_dur)
+            vid_clip = vid_clip.crossfadein(crossfade_dur)
 
         if idx == len(scenes) - 1:
             vid_clip = vid_clip.fx(vfx.fadeout, 0.45)
@@ -921,6 +907,9 @@ def main():
             build_chunked_ass_events(narration, current_time, speech_dur, words_per_chunk=4, wrap_chars=wrap_chars)
         )
         current_time += (target_dur - crossfade_dur) if idx < len(scenes) - 1 else target_dur
+
+        if idx < len(scenes) - 1:
+            time.sleep(3.0)
 
     raw_video = os.path.join(OUTPUT_DIR, "raw_animasi.mp4")
     bgm_wav = os.path.join(OUTPUT_DIR, "bgm_cinematic.wav")
