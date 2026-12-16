@@ -1,0 +1,8 @@
+requests==2.32.3
+edge-tts==6.1.12
+gTTS==2.5.4
+moviepy==1.0.3
+Pillow==9.5.0
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+huggingface_hub==0.27.1
